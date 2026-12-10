@@ -1,4 +1,7 @@
 library(tidyverse)
+library(zoo)
+library(ranger)
+
 
 om_prec_pakuratahi <- read_csv("open-meteo-41.09S175.24E465m-pakuratahi.csv", 
                         col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
@@ -9,6 +12,7 @@ om_prec_hutt <- read_csv("open-meteo-41.02S175.25E418m-hutt.csv",
 om_prec_akatarawa <- read_csv("open-meteo-41.02S175.12E356m-akatarawa.csv", 
                             col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
                             skip = 3)
+
 
 Hutt_River_at_Kaitoke_Headworks_Rainfall <- read_csv("Hutt River at Kaitoke Headworks-Rainfall.csv", 
                                                      col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
@@ -28,6 +32,7 @@ Pakuratahi_River_at_Centre_Ridge_Rainfall <- read_csv("Pakuratahi River at Centr
 Tauherenikau_at_Bull_Mound_Rainfall <- read_csv("Tauherenikau at Bull Mound-Rainfall.csv", 
                                                       col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
+# start by simply summing together the individual catchment precipitation data - it all flows to Birchville after all
 
 rainfall_list <- list(Hutt_River_at_Kaitoke_Headworks_Rainfall, 
                       Hutt_River_at_Te_Marua_Rainfall,
@@ -76,7 +81,71 @@ rainfall_flow <- full_join(rainfall, flow %>% select(1:2), by = "Date (NZST)") %
   ) %>%
   mutate(across(where(is.numeric), \(x) replace_na(x, 0)))
 
-# start by simply summing together the individual catchment precipitation data - it all flows to Birchville after all
+# for flow modelling let's aggregate to hourly data - sum rainfall data but mean the flow data
+rainfall_flow_hrly <- rainfall_flow %>%
+  mutate(date_hr = floor_date(date, unit = "hour")) %>%
+  group_by(date_hr) %>%
+  summarise(
+    rainfall = sum(rainfall, na.rm = TRUE),
+    flow     = mean(flow, na.rm = TRUE),
+    .groups  = "drop"
+  )
+
+glimpse(rainfall_flow_hrly)
+
+create_hydro_features <- function(df) {
+  df %>%
+    arrange(date_hr) %>%
+    mutate(
+      # 1. Short-term rainfall lags (adjust based on catchment response time)
+      rain_lag1 = lag(rainfall, 1),
+      rain_lag2 = lag(rainfall, 2),
+      rain_lag3 = lag(rainfall, 3),
+      rain_lag6 = lag(rainfall, 6),
+      rain_lag12 = lag(rainfall, 12),
+      
+      # 2. Rolling cumulative rainfall (captures soil saturation / antecedent wetness)
+      rain_sum_6h  = rollapplyr(rainfall, width = 6, FUN = sum, fill = NA),
+      rain_sum_24h = rollapplyr(rainfall, width = 24, FUN = sum, fill = NA),
+      rain_sum_72h = rollapplyr(rainfall, width = 72, FUN = sum, fill = NA),
+      
+      # 3. Seasonality (evapotranspiration varies by month/time of day)
+      month = month(date_hr),
+      hour = hour(date_hr)
+    )
+}
+
+model_rainfall_flow <- create_hydro_features(rainfall_flow_hrly) %>%
+  drop_na() # Remove initial rows with NA from lagging/rolling
+
+glimpse(model_rainfall_flow)
+
+# 80/20 Chronological Split
+split_idx <- floor(0.8 * nrow(model_rainfall_flow))
+train_mrf <- model_rainfall_flow[1:split_idx, ]
+test_mrf  <- model_rainfall_flow[(split_idx + 1):nrow(model_rainfall_flow), ]
+
+# Train Random Forest model
+rf_model <- ranger(
+  formula = flow ~ rainfall + rain_lag1 + rain_lag2 + rain_lag3 + 
+    rain_lag6 + rain_lag12 + rain_sum_6h + rain_sum_24h + rain_sum_72h + 
+    month + hour,
+  data = train_mrf,
+  num.trees = 500,
+  importance = "impurity",
+  seed = 42
+)
+
+# Evaluate on test set
+test_mrf$predicted_level <- predict(rf_model, data = test_mrf)$predictions
+
+# Calculate RMSE and Nash-Sutcliffe Efficiency (NSE - standard in hydrology)
+rmse <- sqrt(mean((test_mrf$flow - test_mrf$predicted_level)^2))
+nse  <- 1 - (sum((test_mrf$flow - test_mrf$predicted_level)^2) / 
+               sum((test_mrf$flow - mean(test_mrf$flow))^2))
+
+cat(sprintf("Test RMSE: %.3f m | Nash-Sutcliffe Efficiency (NSE): %.3f\n", rmse, nse))
+# In hydrology, an NSE > 0.75 is generally considered a very good model fit; 1.0 is a perfect match
 
 
 
