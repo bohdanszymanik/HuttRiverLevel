@@ -41,9 +41,40 @@ rainfall <- rainfall_list %>%
   bind_rows() %>%
   group_by(`Date (NZST)`) %>%
   summarise(rainfall = sum(`Rainfall (mm)`, na.rm = TRUE), .groups = "drop")
+`
+glimpse(rainfall)
+
+# aggregate by day
+rainfall_daily_totals <- rainfall %>%
+  mutate(date = as_date(`Date (NZST)`)) %>%
+  group_by(date) %>%
+  summarise(daily_rainfall = sum(rainfall, na.rm = TRUE), .groups = "drop")
+
+glimpse(rainfall_daily_totals)
+
+ggplot(rainfall_daily_totals, aes(x = date, y = daily_rainfall)) +
+  geom_col(fill = "#2b8cbe", width = 0.7) +
+  scale_x_date(date_labels = "%d %b", date_breaks = "1 day") +
+  labs(
+    title = "Daily Aggregated Values",
+    x = "Date",
+    y = "Total Value"
+  ) +
+  theme_minimal()
+
 
 flow <- read_csv("Hutt River at Birchville-Flow.csv", 
           col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+glimpse(flow)
+
+rainfall_flow <- full_join(rainfall, flow %>% select(1:2), by = "Date (NZST)") %>%
+  arrange(`Date (NZST)`) %>%
+  rename(
+    date = `Date (NZST)`,
+    flow = `Flow (m3/sec)`
+  ) %>%
+  mutate(across(where(is.numeric), \(x) replace_na(x, 0)))
 
 # start by simply summing together the individual catchment precipitation data - it all flows to Birchville after all
 
