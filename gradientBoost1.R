@@ -1,15 +1,46 @@
 library(tidyverse)
-library(readxl)
 
-prec_pakuratahi <- read_csv("open-meteo-41.09S175.24E465m-pakuratahi.csv", 
+om_prec_pakuratahi <- read_csv("open-meteo-41.09S175.24E465m-pakuratahi.csv", 
                         col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
                         skip = 3)
-prec_hutt <- read_csv("open-meteo-41.02S175.25E418m-hutt.csv", 
+om_prec_hutt <- read_csv("open-meteo-41.02S175.25E418m-hutt.csv", 
                             col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
                             skip = 3)
-prec_akatarawa <- read_csv("open-meteo-41.02S175.12E356m-akatarawa.csv", 
+om_prec_akatarawa <- read_csv("open-meteo-41.02S175.12E356m-akatarawa.csv", 
                             col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
                             skip = 3)
+
+Hutt_River_at_Kaitoke_Headworks_Rainfall <- read_csv("Hutt River at Kaitoke Headworks-Rainfall.csv", 
+                                                     col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+Hutt_River_at_Te_Marua_Rainfall <- read_csv("Hutt River at Te Marua-Rainfall.csv", 
+                                                     col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+Mangaroa_River_at_Maymorn_Pump_Station_Rainfall <- read_csv("Mangaroa River at Maymorn Pump Station-Rainfall.csv", 
+                                            col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+Akatarawa_River_at_Cemetery_Rainfall <- read_csv("Akatarawa River at Cemetery-Rainfall.csv", 
+                                                            col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+Pakuratahi_River_at_Centre_Ridge_Rainfall <- read_csv("Pakuratahi River at Centre Ridge-Rainfall.csv", 
+                                                 col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+Tauherenikau_at_Bull_Mound_Rainfall <- read_csv("Tauherenikau at Bull Mound-Rainfall.csv", 
+                                                      col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+
+rainfall_list <- list(Hutt_River_at_Kaitoke_Headworks_Rainfall, 
+                      Hutt_River_at_Te_Marua_Rainfall,
+                      Mangaroa_River_at_Maymorn_Pump_Station_Rainfall,
+                      Akatarawa_River_at_Cemetery_Rainfall,
+                      Pakuratahi_River_at_Centre_Ridge_Rainfall,
+                      Tauherenikau_at_Bull_Mound_Rainfall)
+
+rainfall <- rainfall_list %>%
+  map(\(df) select(df, -last_col())) %>%
+  bind_rows() %>%
+  group_by(`Date (NZST)`) %>%
+  summarise(rainfall = sum(`Rainfall (mm)`, na.rm = TRUE), .groups = "drop")
 
 flow <- read_csv("Hutt River at Birchville-Flow.csv", 
           col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
