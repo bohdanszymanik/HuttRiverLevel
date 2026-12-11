@@ -147,7 +147,14 @@ nse  <- 1 - (sum((test_mrf$flow - test_mrf$predicted_level)^2) /
 cat(sprintf("Test RMSE: %.3f m | Nash-Sutcliffe Efficiency (NSE): %.3f\n", rmse, nse))
 # In hydrology, an NSE > 0.75 is generally considered a very good model fit; 1.0 is a perfect match
 
-
+# to predict we need predicted rainfall at the locations we used for training
+# 
+# Akatarawa_River_at_Cemetery             175.10, -41.09
+# Mangaroa_River_at_Maymorn_Pump_Station  175.13, -41.10
+# Hutt_River_at_Kaitoke_Headworks         175.19, -41.06
+# Hutt_River_at_Te_Marua                  175.14, -41.07
+# Pakuratahi_River_at_Centre_Ridge        175.19, -41.12
+# Tauherenikau_at_Bull_Mound              175.32, -40.98
 
 
 ############### Gemini sample code for a random forest implementation #####################
