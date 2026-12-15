@@ -1,3 +1,8 @@
+# predict Hutt river level based on previous hours/days rainfall
+
+
+
+
 library(tidyverse)
 library(zoo)
 library(ranger)
@@ -46,7 +51,7 @@ rainfall <- rainfall_list %>%
   bind_rows() %>%
   group_by(`Date (NZST)`) %>%
   summarise(rainfall = sum(`Rainfall (mm)`, na.rm = TRUE), .groups = "drop")
-`
+
 glimpse(rainfall)
 
 # aggregate by day
@@ -125,6 +130,10 @@ split_idx <- floor(0.8 * nrow(model_rainfall_flow))
 train_mrf <- model_rainfall_flow[1:split_idx, ]
 test_mrf  <- model_rainfall_flow[(split_idx + 1):nrow(model_rainfall_flow), ]
 
+
+
+# first we try random forest... then we try gradient boost
+
 # Train Random Forest model
 rf_model <- ranger(
   formula = flow ~ rainfall + rain_lag1 + rain_lag2 + rain_lag3 + 
@@ -155,6 +164,77 @@ cat(sprintf("Test RMSE: %.3f m | Nash-Sutcliffe Efficiency (NSE): %.3f\n", rmse,
 # Hutt_River_at_Te_Marua                  175.14, -41.07
 # Pakuratahi_River_at_Centre_Ridge        175.19, -41.12
 # Tauherenikau_at_Bull_Mound              175.32, -40.98
+
+
+library(devtools)
+devtools::load_all("..//ropenmeteo")
+
+forecast_Akatarawa_River_at_Cemetery <- get_ensemble_forecast(
+  latitude = -41.10,
+  longitude = 175.13,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+head(forecast_Akatarawa_River_at_Cemetery)
+
+forecast_Mangaroa_River_at_Maymorn_Pump_Station <- get_ensemble_forecast(
+  latitude = -41.09,
+  longitude = 175.10,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+forecast_Mangaroa_River_at_Maymorn_Pump_Station <- get_ensemble_forecast(
+  latitude = -41.09,
+  longitude = 175.10,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+forecast_Hutt_River_at_Kaitoke_Headworks <- get_ensemble_forecast(
+  latitude = -41.06,
+  longitude = 175.19,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+forecast_Hutt_River_at_Te_Marua <- get_ensemble_forecast(
+  latitude = -41.07,
+  longitude = 175.14,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+forecast_Pakuratahi_River_at_Centre_Ridge <- get_ensemble_forecast(
+  latitude = -41.12,
+  longitude = 175.19,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+forecast_Tauherenikau_at_Bull_Mound <- get_ensemble_forecast(
+  latitude = -40.98,
+  longitude = 175.32,
+  forecast_days = 7,
+  past_days = 0,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+df |>
+  mutate(variable = paste(variable, unit)) |>
+  ggplot(aes(x = datetime, y = prediction, color = ensemble)) +
+  geom_line() +
+  geom_vline(aes(xintercept = reference_datetime)) +
+  facet_wrap(~variable, scale = "free", ncol = 2)
+
+
+
 
 
 ############### Gemini sample code for a random forest implementation #####################
