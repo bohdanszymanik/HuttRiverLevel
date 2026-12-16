@@ -226,16 +226,64 @@ forecast_Tauherenikau_at_Bull_Mound <- get_ensemble_forecast(
   model = "ecmwf_ifs",
   variables = c("precipitation"))
 
-df |>
-  mutate(variable = paste(variable, unit)) |>
-  ggplot(aes(x = datetime, y = prediction, color = ensemble)) +
-  geom_line() +
-  geom_vline(aes(xintercept = reference_datetime)) +
-  facet_wrap(~variable, scale = "free", ncol = 2)
+# I add these together - so the data should mirror the shape of 
+# the first two columns of rainfall_flow_hrly 
+# ie 
+#   date_hr <dttm>, rainfall <dbl>, flow <dbl>
+
+openmeteo_predicted_rainfall_list <- 
+  list(
+    forecast_Akatarawa_River_at_Cemetery,
+    forecast_Mangaroa_River_at_Maymorn_Pump_Station,
+    forecast_Hutt_River_at_Kaitoke_Headworks,
+    forecast_Hutt_River_at_Te_Marua,
+    forecast_Pakuratahi_River_at_Centre_Ridge,
+    forecast_Tauherenikau_at_Bull_Mound
+)
+
+openmeteo_predicted_rainfall <- openmeteo_predicted_rainfall_list %>%
+  map(\(df) select(df, -last_col())) %>%
+  bind_rows() %>%
+  group_by(datetime) %>%
+  summarise(rainfall = sum(prediction, na.rm = TRUE), .groups = "drop") |>
+  rename(date_hr = datetime)
+
+glimpse (openmeteo_predicted_rainfall)
+
+openmeteo_predicted_rainfall |>
+  ggplot(aes(x = date_hr, y = rainfall)) +
+  geom_line() 
 
 
+# need to use these predicted rainfall values to extend the tibble
+# what goes in create_hydro_features is date_hr, rainfall, flow which we get from rainfall_flow_hrly
+create_hydro_features1 <- function(df) {
+  df %>%
+    arrange(date_hr) %>%
+    mutate(
+      # 1. Short-term rainfall lags (adjust based on catchment response time)
+      rain_lag1 = lag(rainfall, 1),
+      rain_lag2 = lag(rainfall, 2),
+      rain_lag3 = lag(rainfall, 3),
+      rain_lag6 = lag(rainfall, 6),
+      rain_lag12 = lag(rainfall, 12),
+      
+      # 2. Rolling cumulative rainfall (captures soil saturation / antecedent wetness)
+      rain_sum_6h  = rollapplyr(rainfall, width = 6, FUN = sum, fill = NA),
+      rain_sum_24h = rollapplyr(rainfall, width = 24, FUN = sum, fill = NA),
+      rain_sum_72h = rollapplyr(rainfall, width = 72, FUN = sum, fill = NA),
+      
+      # 3. Seasonality (evapotranspiration varies by month/time of day)
+      month = month(date_hr),
+      hour = hour(date_hr)
+    )
+}
 
-
+# rainfall_flow_hrly last row is 2026-12-15 18:00:00
+# first row on the openmeteo data is 2026-12-15 00:00:00
+# I only want the new openmeteo data that comes after the max datetime in rainfall_flow_hrly
+glimpse(rainfall_flow_hrly)
+rainfall_flow_hrly |> filter(date_hr > max(rainfall_flow_hrly$date_hr))
 
 ############### Gemini sample code for a random forest implementation #####################
 
