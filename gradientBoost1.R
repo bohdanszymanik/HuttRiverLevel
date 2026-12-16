@@ -257,6 +257,23 @@ openmeteo_predicted_rainfall |>
 
 # need to use these predicted rainfall values to extend the tibble
 # what goes in create_hydro_features is date_hr, rainfall, flow which we get from rainfall_flow_hrly
+# with prediction we just send in 0s for the flow?
+
+# rainfall_flow_hrly last row is 2026-12-15 18:00:00
+# first row on the openmeteo data is 2026-12-15 00:00:00
+# I only want the new openmeteo data that comes after the max datetime in rainfall_flow_hrly
+glimpse(rainfall_flow_hrly)
+
+openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> glimpse()
+
+# combine data so that rows are only for the future but they incorporate lag data
+# from the past
+current_future_rainfall_flow <- bind_rows(
+  rainfall_flow_hrly,
+  openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> mutate(flow = 0)
+)
+
+
 create_hydro_features1 <- function(df) {
   df %>%
     arrange(date_hr) %>%
@@ -279,11 +296,17 @@ create_hydro_features1 <- function(df) {
     )
 }
 
-# rainfall_flow_hrly last row is 2026-12-15 18:00:00
-# first row on the openmeteo data is 2026-12-15 00:00:00
-# I only want the new openmeteo data that comes after the max datetime in rainfall_flow_hrly
-glimpse(rainfall_flow_hrly)
-rainfall_flow_hrly |> filter(date_hr > max(rainfall_flow_hrly$date_hr))
+future_rainfall_flow <- create_hydro_features1(current_future_rainfall_flow) |>
+  filter(date_hr %in% openmeteo_predicted_rainfall$date_hr)
+
+# Generate river level predictions
+future_rainfall_flow$predicted_river_level_m <- predict(rf_model, data = future_rainfall_flow)$predictions
+
+# View forecast output
+future <- future_rainfall_flow %>%
+  select(date_hr, rainfall, rain_sum_24h, predicted_river_level_m) %>%
+  print(n = 24)
+
 
 ############### Gemini sample code for a random forest implementation #####################
 
