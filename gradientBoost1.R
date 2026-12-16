@@ -308,6 +308,37 @@ future <- future_rainfall_flow %>%
   print(n = 24)
 
 
+
+
+# Greater Wellington data downloads are done with a GET
+# Looking in the GW environmental dashboard with browser devtools shows the request activity
+#https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes
+
+
+read_url <- function(url){
+    resp <- httr2::request(url) |>
+      httr2::req_perform() |>
+      httr2::resp_body_string()
+    
+    xml2::read_xml(resp)
+}
+
+ar <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")
+entries <- xml2::xml_find_all(ar, ".//Data/E")
+
+ar_rainfall <- tibble(
+  date_hr = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+  rainfall = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+  quality = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+) |>
+  mutate(
+    date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+    rainfall = as.numeric(rainfall),
+    quality = as.integer(quality)
+  )
+
+
+
 ############### Gemini sample code for a random forest implementation #####################
 
 library(lubridate)
