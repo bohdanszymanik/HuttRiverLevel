@@ -364,22 +364,24 @@ gw_monitoring <- function(measure_type = c("rainfall", "flow"), site, start_dt, 
     )
   get_measures
   
-  measures <- xml2::xml_find_all(get_measures, ".//Data/E")
-  bv_flow <- tibble(
-    date_hr = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
-    flow = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
-    quality = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+  measures_xml <- xml2::xml_find_all(get_measures, ".//Data/E")
+  measures <- tibble(
+    date_hr = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+    m = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+    quality = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
   ) |>
     mutate(
       date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
-      flow = as.numeric(flow),
+      m = as.numeric(m),
       quality = as.integer(quality)
-    )
-  bv_flow
+    ) |>
+    rename_with(\(x) measure_type, m)
+  measures
 
 }
 
 gw_monitoring("rainfall", "Akatarawa%20River%20at%20Cemetery", "10/12/2026%2000:00:00", "17/12/2026%2023:59:59")
+gw_monitoring("flow", "Hutt%20River%20at%20Birchville", "10/12/2026%2000:00:00", "17/12/2026%2023:59:59")
 
 
 ############### Gemini sample code for a random forest implementation #####################
