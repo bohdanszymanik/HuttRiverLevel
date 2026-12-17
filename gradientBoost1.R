@@ -323,9 +323,9 @@ read_url <- function(url){
     xml2::read_xml(resp)
 }
 
+# test retrieving rainfall data
 ar <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")
-entries <- xml2::xml_find_all(ar, ".//Data/E")
-
+entries_ar <- xml2::xml_find_all(ar, ".//Data/E")
 ar_rainfall <- tibble(
   date_hr = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
   rainfall = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
@@ -337,6 +337,49 @@ ar_rainfall <- tibble(
     quality = as.integer(quality)
   )
 
+# test retrieving river flow data
+bv <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Hutt%20River%20at%20Birchville&Measurement=Flow%20[Flow]&From=03/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=undefined&ShowQuality=Yes")
+entries_bv <- xml2::xml_find_all(bv, ".//Data/E")
+bv_flow <- tibble(
+  date_hr = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+  flow = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+  quality = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+) |>
+  mutate(
+    date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+    flow = as.numeric(flow),
+    quality = as.integer(quality)
+  )
+
+# exactly the same... so we can put this in a function and parameterise it
+gw_monitoring <- function(measure_type = c("rainfall", "flow"), site, start_dt, end_dt) {
+  
+  measure_type <- match.arg(measure_type)
+  
+  get_measures <- 
+    switch(
+      measure_type,
+      rainfall = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site}&Measurement=Rainfall&From={start_dt}&To={end_dt}&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")),
+      flow = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site}&Measurement=Flow%20[Flow]&From={start_dt}&To={end_dt}&Interval=undefined&ShowQuality=Yes"))
+    )
+  get_measures
+  
+  measures <- xml2::xml_find_all(get_measures, ".//Data/E")
+  bv_flow <- tibble(
+    date_hr = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+    flow = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+    quality = measures |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+  ) |>
+    mutate(
+      date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+      flow = as.numeric(flow),
+      quality = as.integer(quality)
+    )
+  bv_flow
+
+}
+
+gw_monitoring("rainfall", "Akatarawa%20River%20at%20Cemetery", "10/12/2026%2000:00:00", "17/12/2026%2023:59:59")
 
 
 ############### Gemini sample code for a random forest implementation #####################
