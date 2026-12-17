@@ -1,50 +1,143 @@
-# predict Hutt river level based on previous hours/days rainfall
+# Predict Hutt river level based on previous hours/days rainfall
 
+# Use lagging rainfall data obtained from Greater Wellington monitoring + OpenMeteo forecasts
+# to predict future river level
 
+# Rainfall levels early in the day, and over previous days will affect expected river level
 
+# For modelling let's try random forest then gradient boost
 
 library(tidyverse)
 library(zoo)
 library(ranger)
 
+# source predicted rainfall from openmeteo - we can see what this looks like with
+# locally downloaded csvs from openmeteo
+# om_prec_pakuratahi <- read_csv("open-meteo-41.09S175.24E465m-pakuratahi.csv", 
+#                         col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
+#                         skip = 3)
+# om_prec_hutt <- read_csv("open-meteo-41.02S175.25E418m-hutt.csv", 
+#                             col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
+#                             skip = 3)
+# om_prec_akatarawa <- read_csv("open-meteo-41.02S175.12E356m-akatarawa.csv", 
+#                             col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
+#                             skip = 3)
 
-om_prec_pakuratahi <- read_csv("open-meteo-41.09S175.24E465m-pakuratahi.csv", 
-                        col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
-                        skip = 3)
-om_prec_hutt <- read_csv("open-meteo-41.02S175.25E418m-hutt.csv", 
-                            col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
-                            skip = 3)
-om_prec_akatarawa <- read_csv("open-meteo-41.02S175.12E356m-akatarawa.csv", 
-                            col_types = cols(time = col_datetime(format = "%Y-%m-%dT%H:%M")), 
-                            skip = 3)
-
-
-Hutt_River_at_Kaitoke_Headworks_Rainfall <- read_csv("Hutt River at Kaitoke Headworks-Rainfall.csv", 
+# Source downloaded csv versions of the historical rainfall data - manual downloads from
+# the GW monitoring site - much faster this way than downloading on demand
+Hutt_River_at_Kaitoke_Headworks_Rainfall <- read_csv("Hutt River at Kaitoke Headworks-Rainfall.csv",
                                                      col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
-Hutt_River_at_Te_Marua_Rainfall <- read_csv("Hutt River at Te Marua-Rainfall.csv", 
+Hutt_River_at_Te_Marua_Rainfall <- read_csv("Hutt River at Te Marua-Rainfall.csv",
                                                      col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
-Mangaroa_River_at_Maymorn_Pump_Station_Rainfall <- read_csv("Mangaroa River at Maymorn Pump Station-Rainfall.csv", 
+Mangaroa_River_at_Maymorn_Pump_Station_Rainfall <- read_csv("Mangaroa River at Maymorn Pump Station-Rainfall.csv",
                                             col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
-Akatarawa_River_at_Cemetery_Rainfall <- read_csv("Akatarawa River at Cemetery-Rainfall.csv", 
+Akatarawa_River_at_Cemetery_Rainfall <- read_csv("Akatarawa River at Cemetery-Rainfall.csv",
                                                             col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
-Pakuratahi_River_at_Centre_Ridge_Rainfall <- read_csv("Pakuratahi River at Centre Ridge-Rainfall.csv", 
+Pakuratahi_River_at_Centre_Ridge_Rainfall <- read_csv("Pakuratahi River at Centre Ridge-Rainfall.csv",
                                                  col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
-Tauherenikau_at_Bull_Mound_Rainfall <- read_csv("Tauherenikau at Bull Mound-Rainfall.csv", 
+Tauherenikau_at_Bull_Mound_Rainfall <- read_csv("Tauherenikau at Bull Mound-Rainfall.csv",
                                                       col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
+
+# we can also retrieve these programmatically but it's really slow
+# Greater Wellington data downloads are done with a GET
+# Looking in the GW environmental dashboard with browser devtools shows the request activity
+# https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes
+
+
+read_url <- function(url){
+  resp <- httr2::request(url) |>
+    httr2::req_perform() |>
+    httr2::resp_body_string()
+  
+  xml2::read_xml(resp)
+}
+
+# # test retrieving rainfall data
+# ar <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")
+# entries_ar <- xml2::xml_find_all(ar, ".//Data/E")
+# ar_rainfall <- tibble(
+#   date_hr = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+#   rainfall = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+#   quality = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+# ) |>
+#   mutate(
+#     date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+#     rainfall = as.numeric(rainfall),
+#     quality = as.integer(quality)
+#   )
+# 
+# # test retrieving river flow data
+# bv <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Hutt%20River%20at%20Birchville&Measurement=Flow%20[Flow]&From=03/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=undefined&ShowQuality=Yes")
+# entries_bv <- xml2::xml_find_all(bv, ".//Data/E")
+# bv_flow <- tibble(
+#   date_hr = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+#   flow = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+#   quality = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+# ) |>
+#   mutate(
+#     date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+#     flow = as.numeric(flow),
+#     quality = as.integer(quality)
+#   )
+
+# Create a function to download the measurements
+gw_monitoring <- function(measure_type = c("rainfall", "flow"), site, start_dt, end_dt) {
+  
+  measure_type <- match.arg(measure_type)
+  site_url <- utils::URLencode(site)
+  start_dt_url <- utils::URLencode(start_dt)
+  end_dt_url <- utils::URLencode(end_dt)
+  
+  get_measures <- 
+    switch(
+      measure_type,
+      rainfall = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site_url}&Measurement=Rainfall&From={start_dt_url}&To={end_dt_url}&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")),
+      flow = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site_url}&Measurement=Flow%20[Flow]&From={start_dt_url}&To={end_dt_url}&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes"))
+    )
+  get_measures
+  
+  measures_xml <- xml2::xml_find_all(get_measures, ".//Data/E")
+  measures <- tibble(
+    date_hr = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
+    m = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
+    quality = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
+  ) |>
+    mutate(
+      date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
+      m = as.numeric(m),
+      quality = as.integer(quality)
+    ) |>
+    rename_with(\(x) measure_type, m)
+  measures
+  
+}
+
+gw_monitoring("flow", "Hutt River at Birchville", "10/12/2026 00:00:00", "17/12/2026 23:59:59")
+gw_monitoring("rainfall", "Akatarawa River at Cemetery", "10/12/2026 00:00:00", "17/12/2026 23:59:59")
+
+# this is slow - better to use the previously downloaded csvs
+# Akatarawa_River_at_Cemetery_Rainfall <- gw_monitoring("rainfall", "Akatarawa River at Cemetery", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
+# Hutt_River_at_Kaitoke_Headworks_Rainfall <- gw_monitoring("rainfall", "Hutt River at Kaitoke Headworks", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
+# Hutt_River_at_Te_Marua_Rainfall <- gw_monitoring("rainfall", "Hutt River at Te Marua", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
+# Mangaroa_River_at_Maymorn_Pump_Station_Rainfall <- gw_monitoring("rainfall", "Mangaroa River at Maymorn Pump Station", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
+# Pakuratahi_River_at_Centre_Ridge_Rainfall <- gw_monitoring("rainfall", "Pakuratahi River at Centre Ridge", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
+# Tauherenikau_at_Bull_Mound_Rainfall <- gw_monitoring("rainfall", "Tauherenikau at Bull Mound", "01/01/2021 00:00:00", "17/12/2026 23:59:59")
 
 # start by simply summing together the individual catchment precipitation data - it all flows to Birchville after all
 
-rainfall_list <- list(Hutt_River_at_Kaitoke_Headworks_Rainfall, 
-                      Hutt_River_at_Te_Marua_Rainfall,
-                      Mangaroa_River_at_Maymorn_Pump_Station_Rainfall,
-                      Akatarawa_River_at_Cemetery_Rainfall,
-                      Pakuratahi_River_at_Centre_Ridge_Rainfall,
-                      Tauherenikau_at_Bull_Mound_Rainfall)
+rainfall_list <- list(
+  Akatarawa_River_at_Cemetery_Rainfall,
+  Hutt_River_at_Kaitoke_Headworks_Rainfall, 
+  Hutt_River_at_Te_Marua_Rainfall,
+  Mangaroa_River_at_Maymorn_Pump_Station_Rainfall,
+  Pakuratahi_River_at_Centre_Ridge_Rainfall,
+  Tauherenikau_at_Bull_Mound_Rainfall
+)
 
 rainfall <- rainfall_list %>%
   map(\(df) select(df, -last_col())) %>%
@@ -154,10 +247,11 @@ nse  <- 1 - (sum((test_mrf$flow - test_mrf$predicted_level)^2) /
                sum((test_mrf$flow - mean(test_mrf$flow))^2))
 
 cat(sprintf("Test RMSE: %.3f m | Nash-Sutcliffe Efficiency (NSE): %.3f\n", rmse, nse))
-# In hydrology, an NSE > 0.75 is generally considered a very good model fit; 1.0 is a perfect match
+# Copilot says... in hydrology, an NSE > 0.75 is generally considered a very good model fit; 1.0 is a perfect match
 
 # to predict we need predicted rainfall at the locations we used for training
-# 
+# I've got the locations roughly here... but you can get them more accurately
+# from the Greater Wellington ArcGIS monitoring map (in NZTM which needs conversion to WGS84 lat lon)
 # Akatarawa_River_at_Cemetery             175.10, -41.09
 # Mangaroa_River_at_Maymorn_Pump_Station  175.13, -41.10
 # Hutt_River_at_Kaitoke_Headworks         175.19, -41.06
@@ -165,9 +259,47 @@ cat(sprintf("Test RMSE: %.3f m | Nash-Sutcliffe Efficiency (NSE): %.3f\n", rmse,
 # Pakuratahi_River_at_Centre_Ridge        175.19, -41.12
 # Tauherenikau_at_Bull_Mound              175.32, -40.98
 
+# the question comes up... how comparable is openmeteo's forecast for a location to
+# the actual measured rainfall?
 
 library(devtools)
 devtools::load_all("..//ropenmeteo")
+
+# let's check Bull Mound as an example over the last two weeks and compare to actual measures
+
+openmeteo_bull_mound_last_2_weeks <- get_ensemble_forecast(
+  latitude = -40.98,
+  longitude = 175.32,
+  forecast_days = 3,
+  past_days = 14,
+  model = "ecmwf_ifs",
+  variables = c("precipitation"))
+
+
+bull_mound_actual_last_2_weeks <- gw_monitoring("rainfall", 
+                                     "Tauherenikau at Bull Mound", 
+                                     format(today() - days(14), "%d/%m/%Y 00:00"), 
+                                     format(today(), "%d/%m/%Y 00:00"))
+
+compare_actual_and_openmeteo_rainfall_at_bull_mound <- 
+  openmeteo_bull_mound_last_2_weeks |> 
+  left_join(bull_mound_actual_last_2_weeks, by = join_by(datetime == date_hr))
+glimpse(compare_actual_and_openmeteo_rainfall_at_bull_mound)
+
+ggplot(compare_actual_and_openmeteo_rainfall_at_bull_mound, aes(x = datetime)) +
+  geom_line(aes(y = rainfall, colour = "Actual Rainfall")) +
+  geom_line(aes(y = prediction, colour = "Predicted rainfall")) +
+  labs(
+    title = "Predicted versus Actual Rainfall at Bull Mound",
+    x = "Date and Time",
+    y = "Rainfall (mm)",
+    colour = "Source"
+  ) +
+  theme_minimal()
+
+# in my particular case what I see is Open Meteo underestimating the high peaks but otherwise
+# it's not completely out of whack.
+
 
 forecast_Akatarawa_River_at_Cemetery <- get_ensemble_forecast(
   latitude = -41.10,
@@ -310,78 +442,7 @@ future <- future_rainfall_flow %>%
 
 
 
-# Greater Wellington data downloads are done with a GET
-# Looking in the GW environmental dashboard with browser devtools shows the request activity
-#https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes
 
-
-read_url <- function(url){
-    resp <- httr2::request(url) |>
-      httr2::req_perform() |>
-      httr2::resp_body_string()
-    
-    xml2::read_xml(resp)
-}
-
-# test retrieving rainfall data
-ar <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Akatarawa%20River%20at%20Cemetery&Measurement=Rainfall&From=10/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")
-entries_ar <- xml2::xml_find_all(ar, ".//Data/E")
-ar_rainfall <- tibble(
-  date_hr = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
-  rainfall = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
-  quality = entries |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
-) |>
-  mutate(
-    date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
-    rainfall = as.numeric(rainfall),
-    quality = as.integer(quality)
-  )
-
-# test retrieving river flow data
-bv <- read_url("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site=Hutt%20River%20at%20Birchville&Measurement=Flow%20[Flow]&From=03/12/2026%2000:00:00&To=17/12/2026%2023:59:59&Interval=undefined&ShowQuality=Yes")
-entries_bv <- xml2::xml_find_all(bv, ".//Data/E")
-bv_flow <- tibble(
-  date_hr = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
-  flow = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
-  quality = entries_bv |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
-) |>
-  mutate(
-    date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
-    flow = as.numeric(flow),
-    quality = as.integer(quality)
-  )
-
-# exactly the same... so we can put this in a function and parameterise it
-gw_monitoring <- function(measure_type = c("rainfall", "flow"), site, start_dt, end_dt) {
-  
-  measure_type <- match.arg(measure_type)
-  
-  get_measures <- 
-    switch(
-      measure_type,
-      rainfall = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site}&Measurement=Rainfall&From={start_dt}&To={end_dt}&Interval=1%20Hour&Alignment=1%20Hour&ShowQuality=Yes")),
-      flow = read_url(str_glue("https://hilltop.gw.govt.nz/Data.hts/?Service=Hilltop&Request=GetData&Site={site}&Measurement=Flow%20[Flow]&From={start_dt}&To={end_dt}&Interval=undefined&ShowQuality=Yes"))
-    )
-  get_measures
-  
-  measures_xml <- xml2::xml_find_all(get_measures, ".//Data/E")
-  measures <- tibble(
-    date_hr = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./T"))),
-    m = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./I1"))),
-    quality = measures_xml |> map_chr(\(x) xml2::xml_text(xml2::xml_find_first(x, "./Q1")))
-  ) |>
-    mutate(
-      date_hr = ymd_hms(date_hr, tz = "Pacific/Auckland"),
-      m = as.numeric(m),
-      quality = as.integer(quality)
-    ) |>
-    rename_with(\(x) measure_type, m)
-  measures
-
-}
-
-gw_monitoring("rainfall", "Akatarawa%20River%20at%20Cemetery", "10/12/2026%2000:00:00", "17/12/2026%2023:59:59")
-gw_monitoring("flow", "Hutt%20River%20at%20Birchville", "10/12/2026%2000:00:00", "17/12/2026%2023:59:59")
 
 
 ############### Gemini sample code for a random forest implementation #####################
