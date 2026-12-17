@@ -139,6 +139,7 @@ rainfall_list <- list(
   Tauherenikau_at_Bull_Mound_Rainfall
 )
 
+# Aggregated rainfall across all chosen monitoring sites
 rainfall <- rainfall_list %>%
   map(\(df) select(df, -last_col())) %>%
   bind_rows() %>%
@@ -147,13 +148,11 @@ rainfall <- rainfall_list %>%
 
 glimpse(rainfall)
 
-# aggregate by day
+# aggregate by day to generate a quick historical graph
 rainfall_daily_totals <- rainfall %>%
   mutate(date = as_date(`Date (NZST)`)) %>%
   group_by(date) %>%
   summarise(daily_rainfall = sum(rainfall, na.rm = TRUE), .groups = "drop")
-
-glimpse(rainfall_daily_totals)
 
 ggplot(rainfall_daily_totals, aes(x = date, y = daily_rainfall)) +
   geom_col(fill = "#2b8cbe", width = 0.7) +
@@ -166,6 +165,7 @@ ggplot(rainfall_daily_totals, aes(x = date, y = daily_rainfall)) +
   theme_minimal()
 
 
+# now let's read in the historical Birchville flow data
 flow <- read_csv("Hutt River at Birchville-Flow.csv", 
           col_types = cols(`Date (NZST)` = col_datetime(format = "%d/%m/%Y %H:%M:%S")))
 
@@ -179,7 +179,9 @@ rainfall_flow <- full_join(rainfall, flow %>% select(1:2), by = "Date (NZST)") %
   ) %>%
   mutate(across(where(is.numeric), \(x) replace_na(x, 0)))
 
-# for flow modelling let's aggregate to hourly data - sum rainfall data but mean the flow data
+# relabel columns ... and it's not necessary but we're checking here if we have
+# data captured within the hour so that it could be aggregated up - if we do have to
+# then we sum the rainfall but mean the flow. I blame copilot for that.
 rainfall_flow_hrly <- rainfall_flow %>%
   mutate(date_hr = floor_date(date, unit = "hour")) %>%
   group_by(date_hr) %>%
@@ -214,6 +216,9 @@ create_hydro_features <- function(df) {
 }
 
 model_rainfall_flow <- create_hydro_features(rainfall_flow_hrly) %>%
+  drop_na() # Remove initial rows with NA from lagging/rolling
+
+model_rainfall_flow <- create_hydro_features(rainfall_flow) %>%
   drop_na() # Remove initial rows with NA from lagging/rolling
 
 glimpse(model_rainfall_flow)
@@ -300,7 +305,9 @@ ggplot(compare_actual_and_openmeteo_rainfall_at_bull_mound, aes(x = datetime)) +
 # in my particular case what I see is Open Meteo underestimating the high peaks but otherwise
 # it's not completely out of whack.
 
-
+# so let's continue.. we'll use 7 days of OpenMeteo forecast rainfall and 
+# 3 days of historical actual rainfall to predict future river level
+#
 forecast_Akatarawa_River_at_Cemetery <- get_ensemble_forecast(
   latitude = -41.10,
   longitude = 175.13,
@@ -373,19 +380,46 @@ openmeteo_predicted_rainfall_list <-
     forecast_Tauherenikau_at_Bull_Mound
 )
 
-openmeteo_predicted_rainfall <- openmeteo_predicted_rainfall_list %>%
+openmeteo_predicted_rainfall_next7 <- openmeteo_predicted_rainfall_list %>%
   map(\(df) select(df, -last_col())) %>%
   bind_rows() %>%
   group_by(datetime) %>%
   summarise(rainfall = sum(prediction, na.rm = TRUE), .groups = "drop") |>
   rename(date_hr = datetime)
 
-glimpse (openmeteo_predicted_rainfall)
+glimpse (openmeteo_predicted_rainfall_next7)
 
-openmeteo_predicted_rainfall |>
+openmeteo_predicted_rainfall_next7 |>
   ggplot(aes(x = date_hr, y = rainfall)) +
   geom_line() 
 
+# and now... get the last 3 days worth of actual rainfall
+
+Akatarawa_River_at_Cemetery_Rainfall_past3 <- gw_monitoring("rainfall", "Akatarawa River at Cemetery", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+Hutt_River_at_Kaitoke_Headworks_Rainfall_past3 <- gw_monitoring("rainfall", "Hutt River at Kaitoke Headworks", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+Hutt_River_at_Te_Marua_Rainfall_past3 <- gw_monitoring("rainfall", "Hutt River at Te Marua", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+Mangaroa_River_at_Maymorn_Pump_Station_Rainfall_past3 <- gw_monitoring("rainfall", "Mangaroa River at Maymorn Pump Station", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+Pakuratahi_River_at_Centre_Ridge_Rainfall_past3 <- gw_monitoring("rainfall", "Pakuratahi River at Centre Ridge", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+Tauherenikau_at_Bull_Mound_Rainfall_past3 <- gw_monitoring("rainfall", "Tauherenikau at Bull Mound", format(today() - days(3), "%d/%m/%Y 00:00"), format(today(), "%d/%m/%Y 00:00"))
+
+rainfall_list_past3 <- list(
+  Akatarawa_River_at_Cemetery_Rainfall_past3,
+  Hutt_River_at_Kaitoke_Headworks_Rainfall_past3,
+  Hutt_River_at_Te_Marua_Rainfall_past3,
+  Mangaroa_River_at_Maymorn_Pump_Station_Rainfall_past3,
+  Pakuratahi_River_at_Centre_Ridge_Rainfall_past3,
+  Tauherenikau_at_Bull_Mound_Rainfall_past3
+)
+
+# Aggregated rainfall across all chosen monitoring sites over the last 3 days
+rainfall_past3 <- rainfall_list_past3 %>%
+  map(\(df) select(df, -last_col())) %>%
+  bind_rows() %>%
+  group_by(date_hr) %>%
+  summarise(rainfall = sum(rainfall, na.rm = TRUE), .groups = "drop")
+
+
+# TBD we combine the past 3 days rainfall with the predicted rainfall to create the features
 
 # need to use these predicted rainfall values to extend the tibble
 # what goes in create_hydro_features is date_hr, rainfall, flow which we get from rainfall_flow_hrly
@@ -396,48 +430,51 @@ openmeteo_predicted_rainfall |>
 # I only want the new openmeteo data that comes after the max datetime in rainfall_flow_hrly
 glimpse(rainfall_flow_hrly)
 
-openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> glimpse()
+# this is what I was doing when I simply had all the historical data up to the present
+# openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> glimpse()
 
 # combine data so that rows are only for the future but they incorporate lag data
 # from the past
-current_future_rainfall_flow <- bind_rows(
-  rainfall_flow_hrly,
-  openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> mutate(flow = 0)
+# current_future_rainfall_flow <- bind_rows(
+#   rainfall_flow_hrly,
+#   openmeteo_predicted_rainfall |> filter(date_hr > max(rainfall_flow_hrly$date_hr)) |> mutate(flow = 0)
+# )
+
+current_future_rainfall <- bind_rows(
+  openmeteo_predicted_rainfall_next7,
+  rainfall_past3
 )
 
+current_future_rainfall |>
+  ggplot(aes(x = date_hr, y = rainfall)) +
+  geom_line() 
 
-create_hydro_features1 <- function(df) {
-  df %>%
-    arrange(date_hr) %>%
-    mutate(
-      # 1. Short-term rainfall lags (adjust based on catchment response time)
-      rain_lag1 = lag(rainfall, 1),
-      rain_lag2 = lag(rainfall, 2),
-      rain_lag3 = lag(rainfall, 3),
-      rain_lag6 = lag(rainfall, 6),
-      rain_lag12 = lag(rainfall, 12),
-      
-      # 2. Rolling cumulative rainfall (captures soil saturation / antecedent wetness)
-      rain_sum_6h  = rollapplyr(rainfall, width = 6, FUN = sum, fill = NA),
-      rain_sum_24h = rollapplyr(rainfall, width = 24, FUN = sum, fill = NA),
-      rain_sum_72h = rollapplyr(rainfall, width = 72, FUN = sum, fill = NA),
-      
-      # 3. Seasonality (evapotranspiration varies by month/time of day)
-      month = month(date_hr),
-      hour = hour(date_hr)
-    )
-}
-
-future_rainfall_flow <- create_hydro_features1(current_future_rainfall_flow) |>
-  filter(date_hr %in% openmeteo_predicted_rainfall$date_hr)
+future_rainfall_features_flow <- create_hydro_features(current_future_rainfall)
 
 # Generate river level predictions
-future_rainfall_flow$predicted_river_level_m <- predict(rf_model, data = future_rainfall_flow)$predictions
+future_rainfall_features_flow$predicted_river_level_m <- predict(rf_model, data = future_rainfall_features_flow)$predictions
 
 # View forecast output
-future <- future_rainfall_flow %>%
+future <- future_rainfall_features_flow %>%
   select(date_hr, rainfall, rain_sum_24h, predicted_river_level_m) %>%
   print(n = 24)
+
+future |>
+  ggplot(aes(x = date_hr, y = rainfall)) +
+  geom_line() 
+
+ggplot(future, aes(x = date_hr)) +
+  geom_line(aes(y = rainfall, colour = "Predicted rainfall")) +
+  geom_line(aes(y = predicted_river_level_m, colour = "Predicted river level")) +
+  labs(
+    title = "Predicted Birchville Flow versus Predicted Rainfall",
+    x = "Date and Time",
+    y = "",
+    colour = "Source"
+  ) +
+  theme_minimal()
+
+
 
 
 
